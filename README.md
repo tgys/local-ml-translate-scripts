@@ -1,14 +1,14 @@
-## Translation and OCR Tools
+### Translation and OCR Tools
 
 This directory contains two main tools:
 1. **Popup Translator** - translation with live preview
 2. **Screenshot OCR** - extracts text from screenshots
 
-### Popup Translator
+#### Popup Translator
 
 this is a local translation system using OPUS-MT models with marianNMT and python, compiled to run via IREE.
 
-### Architecture
+##### Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -32,9 +32,9 @@ this is a local translation system using OPUS-MT models with marianNMT and pytho
 │  │ (HuggingFace)   │  │  (encoder.vmfb) │  │   (decoder.vmfb)    │  │
 │  └─────────────────┘  └─────────────────┘  └─────────────────────┘  │
 └─────────────────────────────────────────────────────────────────────┘
+```
 
-
-### Screenshot OCR
+#### Screenshot OCR
 
 this is a shell script that uses the latest screenshots (fetched on a region with slurp) with tesseract
 
