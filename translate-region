@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Select a screen region, OCR it, translate, show floating overlay.
+# Saves state so translate-toggle can reopen it.
+#
+# Set TRANSLATE_BACKEND=openai and OPENAI_API_KEY to use OpenAI API
+# for both OCR and translation. Defaults to local (surya + OPUS-MT).
+# OPENAI_MODEL can override the model (default: gpt-4o).
+
+SOCKET="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/translate.sock"
+TRANSLATE_BACKEND="${TRANSLATE_BACKEND:-local}"
+OPENAI_MODEL="${OPENAI_MODEL:-gpt-4o}"
+LOG="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/translate-region.log"
+log() { echo "[$(date +%H:%M:%S.%3N)] $*" >> "$LOG"; }
+OVERLAY_TITLE="_translate_overlay"
+STATE_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/translate-region"
+mkdir -p "$STATE_DIR"
+
+# Close any existing overlay
+WID=$(niri msg windows 2>/dev/null | grep -B5 "$OVERLAY_TITLE" | grep -oP 'id \K\d+' | head -1)
+[ -n "$WID" ] && niri msg action close-window --id "$WID"
+
+TMPIMG=$(mktemp --suffix=.png)
+trap 'rm -f "$TMPIMG"' EXIT
+
+# 1. Region selection (slurp returns "X,Y WxH")
+GEOMETRY=$(slurp) || exit 0
+
+# Parse geometry
+POS_X="${GEOMETRY%%,*}"
+REST="${GEOMETRY#*,}"
+POS_Y="${REST%% *}"
+
+# 2. Capture region
+grim -g "$GEOMETRY" "$TMPIMG" || { notify-send "Translate Region" "Capture failed"; exit 1; }
+
+# 3. OCR via surya (always local)
+NOTIF_ID=$(notify-send -p -t 0 "Translate Region" "Extracting text...")
+log "OCR start"
+TEXT=$("$HOME/.local/bin/surya-ocr-text" "$TMPIMG" 2>/dev/null)
+log "OCR done: ${#TEXT} chars"
+
+if [ -z "$TEXT" ]; then
+    notify-send -r "$NOTIF_ID" "Translate Region" "No text extracted"
+    exit 1
+fi
+
+notify-send -r "$NOTIF_ID" -t 0 "Translate Region" "Translating..."
+
+# 4. Translate
+if [ "$TRANSLATE_BACKEND" = "openai" ]; then
+    if [ -z "$OPENAI_API_KEY" ]; then
+        notify-send -r "$NOTIF_ID" "Translate Region" "OPENAI_API_KEY not set"
+        exit 1
+    fi
+    TRANSLATION=$(curl -sf https://api.openai.com/v1/chat/completions \
+        -H "Authorization: Bearer $OPENAI_API_KEY" \
+        -H "Content-Type: application/json" \
+        -d "$(jq -n \
+            --arg model "$OPENAI_MODEL" \
+            --arg text "$TEXT" \
+            '{
+                model: $model,
+                messages: [{role: "user", content: ("Translate the following Italian text to English. Output ONLY the translation, nothing else:\n" + $text)}],
+                temperature: 0.3
+            }')" | jq -r '.choices[0].message.content // empty')
+    if [ -z "$TRANSLATION" ]; then
+        notify-send -r "$NOTIF_ID" "Translate Region" "OpenAI request failed"
+        exit 1
+    fi
+else
+    log "Translate start"
+    TRANSLATION=$(echo "$TEXT" | socat -t10 - UNIX-CONNECT:"$SOCKET" 2>/dev/null)
+    log "Translate done: ${#TRANSLATION} chars"
+
+    if [ -z "$TRANSLATION" ]; then
+        notify-send -r "$NOTIF_ID" "Translate Region" "Translation failed"
+        exit 1
+    fi
+fi
+
+# 5. Save state for toggle script
+echo -n "$TRANSLATION" > "$STATE_DIR/text"
+echo "$POS_X" > "$STATE_DIR/pos_x"
+echo "$POS_Y" > "$STATE_DIR/pos_y"
+
+# 6. Copy to clipboard
+echo -n "$TRANSLATION" | wl-copy
+
+log "Showing overlay"
+# 7. Show floating overlay at the exact region position
+export _TR_TEXT="$TRANSLATION"
+foot --title="$OVERLAY_TITLE" \
+    --override=colors.alpha=0.85 \
+    --override=colors.background=1a1a2e \
+    --override=colors.foreground=e0e0e0 \
+    --override=pad=8x8 \
+    sh -c 'printf "%s\n" "$_TR_TEXT"; read -rsn1' &
+
+# Wait for window to appear, move it, then dismiss notification
+sleep 0.3
+WID=$(niri msg windows 2>/dev/null | grep -B5 "$OVERLAY_TITLE" | grep -oP 'id \K\d+' | head -1)
+[ -n "$WID" ] && niri msg action move-floating-window --id "$WID" -x "$POS_X" -y "$POS_Y"
+
+# Dismiss the processing notification
+makoctl dismiss -n "$NOTIF_ID" 2>/dev/null || notify-send -r "$NOTIF_ID" -t 1 "" ""

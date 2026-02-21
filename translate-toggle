@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Toggle the translation overlay open/closed using the last translated text.
+
+OVERLAY_TITLE="_translate_overlay"
+STATE_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/translate-region"
+
+# If overlay is showing, close it
+WID=$(niri msg windows 2>/dev/null | grep -B5 "$OVERLAY_TITLE" | grep -oP 'id \K\d+' | head -1)
+if [ -n "$WID" ]; then
+    niri msg action close-window --id "$WID"
+    exit 0
+fi
+
+# Otherwise, reopen with saved state
+if [ ! -f "$STATE_DIR/text" ]; then
+    notify-send "Translate Toggle" "No translation available"
+    exit 1
+fi
+
+TRANSLATION=$(cat "$STATE_DIR/text")
+POS_X=$(cat "$STATE_DIR/pos_x")
+POS_Y=$(cat "$STATE_DIR/pos_y")
+
+foot --title="$OVERLAY_TITLE" \
+    --override=colors.alpha=0.85 \
+    --override=colors.background=1a1a2e \
+    --override=colors.foreground=e0e0e0 \
+    --override=pad=8x8 \
+    sh -c "cat <<'ENDTEXT'
+$TRANSLATION
+ENDTEXT
+read -rsn1" &
+
+sleep 0.3
+WID=$(niri msg windows 2>/dev/null | grep -B5 "$OVERLAY_TITLE" | grep -oP 'id \K\d+' | head -1)
+[ -n "$WID" ] && niri msg action move-floating-window --id "$WID" -x "$POS_X" -y "$POS_Y"

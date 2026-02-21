@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# OCR the latest screenshot using tesseract with imagemagick preprocessing
+
+SCREENSHOT_DIR="$HOME/Pictures/screenshots"
+LATEST=$(ls -t "$SCREENSHOT_DIR"/*.png 2>/dev/null | head -1)
+
+if [ ! -f "$LATEST" ]; then
+    notify-send "Screenshot OCR" "No screenshot found"
+    exit 1
+fi
+
+TMPIMG=$(mktemp --suffix=.png)
+trap 'rm -f "$TMPIMG"' EXIT
+
+# Preprocess: grayscale, sharpen, upscale 3x for better OCR
+magick "$LATEST" -colorspace Gray -sharpen 0x1 -resize 300% "$TMPIMG"
+
+# OCR with best LSTM engine, auto page segmentation
+export TESSDATA_PREFIX="$HOME/.local/share/tessdata"
+TEXT=$(tesseract "$TMPIMG" stdout --oem 1 --psm 3 -l eng+ita 2>/dev/null)
+
+if [ -n "$TEXT" ]; then
+    echo -n "$TEXT" | wl-copy
+    notify-send "Screenshot OCR" "Text copied to clipboard"
+else
+    notify-send "Screenshot OCR" "No text extracted"
+fi

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Translate using OPUS-MT via local unix socket.
+
+SOCKET="${XDG_RUNTIME_DIR}/translate.sock"
+export SOCKET
+
+result=$(echo "" | fzf \
+    --disabled \
+    --print-query \
+    --prompt="IT→EN: " \
+    --preview='[ -n {q} ] && sleep 0.3 && echo {q} | socat -t5 - UNIX-CONNECT:$SOCKET || echo "Type to translate..."' \
+    --preview-window=down:3:wrap \
+    --bind="enter:accept" \
+    --color="bg:#07122e,fg:#EBDBB2,preview-bg:#131c29,preview-fg:#8EC07C,prompt:#8EC07C,pointer:#5291e2,hl:#FE8019" \
+    | head -1)
+
+[ -z "$result" ] && exit 0
+
+# Translate final result and copy
+translation=$(echo "$result" | socat -t5 - UNIX-CONNECT:"$SOCKET")
+echo -n "$translation" | wl-copy
+notify-send "Translation" "$translation"

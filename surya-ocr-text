@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# OCR an image file and print extracted text to stdout using surya.
+export LD_LIBRARY_PATH="/nix/store/j2kgllgds4w7na8zqv1msi0mpvpjxda8-gcc-15.2.0-lib/lib:/nix/store/ri9paa3mri4kqakljak8ldvbcp7lpmif-zlib-1.3.1/lib:$LD_LIBRARY_PATH"
+exec ~/.local/share/surya-venv/bin/python - "$@" <<'PYTHON'
+import sys
+from surya.common.surya.schema import TaskNames
+from surya.detection import DetectionPredictor
+from surya.foundation import FoundationPredictor
+from surya.recognition import RecognitionPredictor
+from PIL import Image
+
+if len(sys.argv) < 2:
+    print("Usage: surya-ocr-text <image>", file=sys.stderr)
+    sys.exit(1)
+
+image = Image.open(sys.argv[1])
+foundation = FoundationPredictor()
+det = DetectionPredictor()
+rec = RecognitionPredictor(foundation)
+
+results = rec([image], task_names=[TaskNames.ocr_with_boxes], det_predictor=det)
+for page in results:
+    for line in page.text_lines:
+        print(line.text)
+PYTHON
